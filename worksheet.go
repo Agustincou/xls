@@ -113,6 +113,9 @@ func (w *WorkSheet) parseBof(buf io.ReadSeeker, b *bof, pre *bof, col_pre interf
 		c.Bts = make([]byte, b.Size-20)
 		binary.Read(buf, binary.LittleEndian, &c.Bts)
 		col = c
+		if number, ok := c.number(); ok {
+			col = number
+		}
 	case 0x207: //STRING = FORMULA-VALUE is expected right after FORMULA
 		if ch, ok := col_pre.(*FormulaCol); ok {
 			c := new(FormulaStringCol)

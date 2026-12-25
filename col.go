@@ -1,6 +1,7 @@
 package xls
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"strconv"
@@ -217,6 +218,20 @@ type FormulaCol struct {
 		_       uint32
 	}
 	Bts []byte
+}
+
+//number Get the cached result as a number cell, so it is formatted like any other.
+//If the two last bytes are 0xFFFF, the result is a string, a boolean, an error or empty.
+func (c *FormulaCol) number() (*NumberCol, bool) {
+	result := c.Header.Result
+	if result[6] == 0xFF && result[7] == 0xFF {
+		return nil, false
+	}
+	return &NumberCol{
+		Col:   c.Header.Col,
+		Index: c.Header.IndexXf,
+		Float: math.Float64frombits(binary.LittleEndian.Uint64(result[:])),
+	}, true
 }
 
 func (c *FormulaCol) String(wb *WorkBook) []string {

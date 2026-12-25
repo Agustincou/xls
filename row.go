@@ -46,6 +46,17 @@ func (r *Row) ColExact(i int) string {
 	return ""
 }
 
+//IsText Tell if the Nth Col of the Row holds a text: a string cell or a formula
+//with a string result. Col returns a string for numeric cells too.
+func (r *Row) IsText(i int) bool {
+	switch r.cols[uint16(i)].(type) {
+	case *LabelsstCol, *labelCol, *FormulaStringCol:
+		return true
+	default:
+		return false
+	}
+}
+
 //LastCol Get the number of Last Col of the Row.
 func (r *Row) LastCol() int {
 	return int(r.info.Lcell)
