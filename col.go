@@ -4,12 +4,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
-	"strings"
 
 	"time"
-
-	yymmdd "github.com/extrame/goyymmdd"
 )
 
 //content type
@@ -49,57 +47,58 @@ type XfRk struct {
 	Rk    RK
 }
 
-// isNumericFormat reports whether a custom (id >= 164) cell format is actually a
-// plain number/currency format rather than a date format, based on characteristic
-// tokens (used by both RK and inline Number cells so the two don't drift). A nil
-// formatter (id present in the XF but missing from the workbook's Formats table)
-// is treated as numeric, matching the historical fallback behaviour.
-func isNumericFormat(formatter *Format) bool {
+// formatLiteral matches the parts of a cell format that are shown as they are, not
+// interpreted: quoted or escaped text, and brackets (color, language, currency).
+var formatLiteral = regexp.MustCompile(`"[^"]*"|\[[^\]]*\]|[\\_*].`)
+
+// dateFormat matches a cell format, without its literals, that shows a date: only date and
+// time marks, with a day or a year. "m" alone is not enough: it also stands for minutes.
+var dateFormat = regexp.MustCompile(`(?i)^(?:[^a-z]|[dmyhsap])*[dy](?:[^a-z]|[dmyhsap])*$`)
+
+// isDateFormat reports whether a custom (id >= 164) cell format shows a date. A nil
+// formatter (id present in the XF but missing from the workbook's Formats table) is not
+// one, matching the historical fallback behaviour.
+func isDateFormat(formatter *Format) bool {
 	if formatter == nil {
-		return true
+		return false
 	}
 
-	lower := strings.ToLower(formatter.str)
+	return dateFormat.MatchString(formatLiteral.ReplaceAllString(formatter.str, ""))
+}
 
-	return lower == "general" ||
-		strings.Contains(formatter.str, "#") ||
-		strings.Contains(formatter.str, ".00") ||
-		strings.Contains(lower, "m/y") ||
-		strings.Contains(lower, "d/y") ||
-		strings.Contains(lower, "m.y") ||
-		strings.Contains(lower, "d.y") ||
-		strings.Contains(lower, "h:") ||
-		strings.Contains(lower, "д.г")
+// showsDate reports whether the cells with the XF at index show a date.
+func (wb *WorkBook) showsDate(index uint16) bool {
+	if int(index) >= len(wb.Xfs) {
+		return false
+	}
+
+	// see http://www.openoffice.org/sc/excelfileformat.pdf Page #174
+	fNo := wb.Xfs[index].formatNo()
+	if fNo >= 164 { // user defined format
+		return isDateFormat(wb.Formats[fNo])
+	}
+
+	return 14 <= fNo && fNo <= 17 || fNo == 22 ||
+		27 <= fNo && fNo <= 36 || 50 <= fNo && fNo <= 58 // jp. date format
+}
+
+// dateText is a date cell in RFC 3339, whatever format the cell shows it in, so it can be
+// parsed without knowing that format. The number loses precision: 10:20 is 10:19:59.99.
+func (wb *WorkBook) dateText(number float64) string {
+	return timeFromExcelTime(number, wb.dateMode == 1).Round(time.Second).Format(time.RFC3339)
 }
 
 func (xf *XfRk) String(wb *WorkBook) string {
-	idx := int(xf.Index)
-	if len(wb.Xfs) > idx {
-		fNo := wb.Xfs[idx].formatNo()
-		if fNo >= 164 { // user defined format
-			if formatter := wb.Formats[fNo]; formatter != nil {
-				if isNumericFormat(formatter) {
-					return xf.Rk.String()
-				}
-
-				i, f, isFloat := xf.Rk.number()
-				if !isFloat {
-					f = float64(i)
-				}
-				t := timeFromExcelTime(f, wb.dateMode == 1)
-				return yymmdd.Format(t, formatter.str)
-			}
-			// see http://www.openoffice.org/sc/excelfileformat.pdf Page #174
-		} else if 14 <= fNo && fNo <= 17 || fNo == 22 || 27 <= fNo && fNo <= 36 || 50 <= fNo && fNo <= 58 { // jp. date format
-			i, f, isFloat := xf.Rk.number()
-			if !isFloat {
-				f = float64(i)
-			}
-			t := timeFromExcelTime(f, wb.dateMode == 1)
-			return t.Format(time.RFC3339) //TODO it should be international
-		}
+	if !wb.showsDate(xf.Index) {
+		return xf.Rk.String()
 	}
-	return xf.Rk.String()
+
+	i, f, isFloat := xf.Rk.number()
+	if !isFloat {
+		f = float64(i)
+	}
+
+	return wb.dateText(f)
 }
 
 type RK uint32
@@ -182,18 +181,10 @@ type NumberCol struct {
 }
 
 func (c *NumberCol) String(wb *WorkBook) []string {
-	if int(c.Index) < len(wb.Xfs) {
-		fNo := wb.Xfs[c.Index].formatNo()
-		if fNo >= 164 { // user defined format, same convention as XfRk.String
-			if formatter := wb.Formats[fNo]; formatter != nil && !isNumericFormat(formatter) {
-				t := timeFromExcelTime(c.Float, wb.dateMode == 1)
-				return []string{yymmdd.Format(t, formatter.str)}
-			}
-		} else if fNo != 0 && (14 <= fNo && fNo <= 17 || fNo == 22 || 27 <= fNo && fNo <= 36 || 50 <= fNo && fNo <= 58) { // jp. date format
-			t := timeFromExcelTime(c.Float, wb.dateMode == 1)
-			return []string{t.Format(time.RFC3339)}
-		}
+	if wb.showsDate(c.Index) {
+		return []string{wb.dateText(c.Float)}
 	}
+
 	return []string{strconv.FormatFloat(c.Float, 'f', -1, 64)}
 }
 

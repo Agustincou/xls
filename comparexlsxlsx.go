@@ -5,6 +5,7 @@ import (
 	"github.com/tealeg/xlsx"
 	"math"
 	"strconv"
+	"time"
 )
 
 //Compares xls and xlsx files
@@ -29,7 +30,14 @@ func CompareXlsXlsx(xlsfilepathname string, xlsxfilepathname string) string {
 			for cell, xlsxCell := range xlsxRow.Cells {
 				xlsxText := xlsxCell.String()
 				xlsText := xlsRow.Col(cell)
-				if xlsText != xlsxText {
+				if date, dateErr := time.Parse(time.RFC3339, xlsText); dateErr == nil {
+					//the xlsx library shows the number behind some date formats
+					xlsxDate, xlsxErr := xlsxCell.GetTime(xlsxFile.Date1904)
+					if xlsxErr != nil || !xlsxDate.Round(time.Second).Equal(date) {
+						return fmt.Sprintf("sheet:%d, row/col: %d/%d, xlsx date: %s (%v), xls date: %s.",
+							sheet, row, cell, xlsxDate, xlsxErr, date)
+					}
+				} else if xlsText != xlsxText {
 					//try to convert to numbers
 					xlsFloat, xlsErr := strconv.ParseFloat(xlsText, 64)
 					xlsxFloat, xlsxErr := strconv.ParseFloat(xlsxText, 64)
